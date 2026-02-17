@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Sector Map Viewer</title>
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+    <style>
+        body,
+        html {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+        }
+
+        #map {
+            width: 100%;
+            height: 100%;
+            position: absolute;
+            top: 0;
+            left: 0;
+        }
+
+        #controls {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            z-index: 1000;
+            background: white;
+            padding: 10px;
+            border-radius: 5px;
+            box-shadow: 0 0 10px rgba(0, 0, 0, 0.2);
+            font-family: sans-serif;
+            font-size: 14px;
+        }
+
+        .control-group {
+            margin-bottom: 5px;
+        }
+
+        input[type=range] {
+            vertical-align: middle;
+            height: 30px;
+        }
+
+        .hidden {
+            display: none;
+        }
+    </style>
+</head>
+
+<body>
+    <div id="map"></div>
+    <div id="controls" class="hidden">
+        <div class="control-group">
+            <label>Sector Radius: <span id="val_radius">1000</span> m</label><br>
+            <input type="range" id="radius_slider" min="100" max="5000" step="100" value="1000"
+                oninput="updateRadius(this.value)">
+        </div>
+    </div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+    <script>
+        // --- 1. Parse URL Parameters (Client-Side) ---
+        function getParams() {
+            var params = new URLSearchParams(window.location.search);
+            return {
+                lat: parseFloat(params.get('lat')),
+                lng: parseFloat(params.get('lng')),
+                az: params.get('az') ? parseFloat(params.get('az')) : null,
+                radius: params.get('radius') ? parseInt(params.get('radius')) : 1000,
+                info: params.get('info') || ""
+            };
+        }
+
+        var p = getParams();
+        var initLat = p.lat;
+        var initLng = p.lng;
+        var initAz = p.az;
+        var initRadius = p.radius;
+        var initInfo = p.info;
+
+        // --- 2. Map Configuration ---
+        var googleStreets = L.tileLayer('https://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
+            maxZoom: 20, subdomains: ['mt0', 'mt1', 'mt2', 'mt3']
+        });
+        var googleHybrid = L.tileLayer('https://{s}.google.com/vt/lyrs=s,h&x={x}&y={y}&z={z}', {
+            maxZoom: 20, subdomains: ['mt0', 'mt1', 'mt2', 'mt3']
+        });
+        var osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19, attribution: 'OSM'
+        });
+
+        // Initialize Map
+        var map = L.map('map', {
+            center: [initLat || 20.5937, initLng || 78.9629],
+            zoom: initLat ? 16 : 5,
+            layers: [googleStreets],
+            zoomControl: true,
+            dragging: true,
+            scrollWheelZoom: true
+        });
+
+        L.control.layers({
+            "Google Streets": googleStreets,
+            "Google Hybrid": googleHybrid,
+            "OpenStreetMap": osm
+        }).addTo(map);
+
+        // Layers
+        var currentLayer = null;
+        var polyLayer = null;
+        var lineLayer = null;
+        var circleLayer = null;
+
+        // --- 3. Drawing Logic ---
+        function drawSector(lat, lng, az, radius) {
+            if (!lat || !lng || isNaN(lat) || isNaN(lng)) {
+                console.log("Invalid coordinates");
+                return;
+            }
+
+            // Show controls
+            document.getElementById('controls').classList.remove('hidden');
+            document.getElementById('val_radius').innerText = radius;
+            document.getElementById('radius_slider').value = radius;
+
+            // 1. Marker
+            if (!currentLayer) {
+                currentLayer = L.marker([lat, lng]).addTo(map);
+            } else {
+                currentLayer.setLatLng([lat, lng]);
+            }
+
+            // Popup info
+            if (initInfo) {
+                // Ensure newlines act as breaks if raw text
+                var displayText = initInfo.replace(/\n/g, "<br>");
+                currentLayer.bindPopup(displayText).openPopup();
+            }
+
+            // 2. Shape
+            if (polyLayer) { map.removeLayer(polyLayer); polyLayer = null; }
+            if (lineLayer) { map.removeLayer(lineLayer); lineLayer = null; }
+            if (circleLayer) { map.removeLayer(circleLayer); circleLayer = null; }
+
+            if (az !== null && az !== undefined && !isNaN(az)) {
+                // Sector
+                var beamWidth = 60;
+                var startAng = az - (beamWidth / 2);
+                var endAng = az + (beamWidth / 2);
+
+                var pts = getSectorPoints(lat, lng, radius, startAng, endAng);
+
+                polyLayer = L.polygon(pts, {
+                    color: 'red',
+                    fillColor: '#f03',
+                    fillOpacity: 0.3,
+                    weight: 1
+                }).addTo(map);
+
+                // Boresight
+                var borePts = getBoresightPoints(lat, lng, radius, az);
+                lineLayer = L.polyline(borePts, { color: 'darkred', weight: 2 }).addTo(map);
+
+            } else {
+                // Omni / Circle
+                circleLayer = L.circle([lat, lng], {
+                    color: 'blue',
+                    fillColor: '#30f',
+                    fillOpacity: 0.1,
+                    radius: radius
+                }).addTo(map);
+            }
+
+            // Pan to view
+            map.setView([lat, lng], 16);
+        }
+
+        // Helper: Sector Points
+        function getSectorPoints(lat, lng, radiusMeters, startAngle, endAngle) {
+            var points = [[lat, lng]]; // Center
+            var steps = 30;
+            var step = (endAngle - startAngle) / steps;
+            var R = 6378137; // Earth radius
+            var latRad = lat * (Math.PI / 180);
+
+            for (var i = 0; i <= steps; i++) {
+                var angDeg = startAngle + (step * i);
+                var trigAng = (90 - angDeg) * (Math.PI / 180); // Math uses trig angle (0 = East, CCW)
+
+                var x = radiusMeters * Math.cos(trigAng);
+                var y = radiusMeters * Math.sin(trigAng);
+
+                var dLat = y / R * (180 / Math.PI);
+                var dLon = x / (R * Math.cos(latRad)) * (180 / Math.PI);
+
+                points.push([lat + dLat, lng + dLon]);
+            }
+            points.push([lat, lng]);
+            return points;
+        }
+
+        // Helper: Boresight
+        function getBoresightPoints(lat, lng, radius, az) {
+            var angRad = (90 - az) * (Math.PI / 180);
+            var R = 6378137;
+            var x = radius * Math.cos(angRad);
+            var y = radius * Math.sin(angRad);
+            var latRad = lat * (Math.PI / 180);
+            var dLat = y / R * (180 / Math.PI);
+            var dLon = x / (R * Math.cos(latRad)) * (180 / Math.PI);
+            return [[lat, lng], [lat + dLat, lng + dLon]];
+        }
+
+        function updateRadius(val) {
+            document.getElementById('val_radius').innerText = val;
+            initRadius = parseInt(val);
+            if (initLat && initLng) {
+                drawSector(initLat, initLng, initAz, initRadius);
+            }
+        }
+
+        // Initial Draw
+        if (initLat && initLng) {
+            drawSector(initLat, initLng, initAz, initRadius);
+        } else {
+            console.log("Waiting for params...");
+        }
+
+    </script>
+</body>
+
+</html>

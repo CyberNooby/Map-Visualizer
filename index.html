@@ -106,7 +106,10 @@
             layers: [googleStreets],
             zoomControl: true,
             dragging: true,
-            scrollWheelZoom: true
+            scrollWheelZoom: true,
+            zoomSnap: 0,       // Allow fractional zoom levels (Ultra smooth)
+            zoomDelta: 0.5,    // Smaller steps for buttons
+            wheelPxPerZoomLevel: 120 // Slower, more controlled wheel zoom
         });
 
         L.control.layers({
